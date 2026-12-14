@@ -15,7 +15,8 @@ For materials not in the list, the page can search the web live with AI, using a
 **Settings**:
 
 - **Google Gemini (free):** get a key at https://aistudio.google.com/apikey. The free tier includes
-  a few hundred searches a day with Google Search.
+  daily searches. If Google does not allow web search on your free key, the page falls back to AI
+  price estimates and labels them as such.
 - **Claude (paid):** an Anthropic API key from https://console.anthropic.com/settings/keys.
   Uses `claude-opus-5-5` with web search; each search costs a few cents.
 

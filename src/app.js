@@ -1,7 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 
 const CLAUDE_MODEL = "claude-opus-5-5";
-const GEMINI_MODEL = "gemini-2.5-flash"; // free tier includes Google Search grounding
+// Tried in order. Free keys may lack Google Search grounding on newer models or lack access to
+// older ones, so we fall back until one answers.
+const GEMINI_ATTEMPTS = [
+  { model: "gemini-3.5-flash-lite", search: true },
+  { model: "gemini-2.5-flash-lite", search: true },
+  { model: "gemini-3.5-flash-lite", search: false },
+];
 const PROVIDER_STORE = "mcs_provider";
 const KEY_STORE = { gemini: "mcs_gemini_api_key", claude: "mcs_anthropic_api_key" };
 const CACHE_STORE = "mcs_cache_v2";
@@ -68,6 +74,7 @@ const catalogReady = fetch("data/catalog.json")
   .catch(() => {});
 
 const SYNONYMS = {
+  countertop: "countertop", countertops: "countertop", counter: "countertop", butcher: "butcher block",
   sheetrock: "drywall", gypsum: "drywall", wallboard: "drywall",
   romex: "nm-b wire", wire: "wire", cable: "wire",
   lumber: "lumber stud", stud: "stud", studs: "stud", "2x4": "2x4", "2x6": "2x6",
@@ -173,29 +180,54 @@ function parseResults(text) {
   }
 }
 
-async function geminiSearch(query, apiKey) {
+const NO_SEARCH_NOTE = `
+You cannot browse the web for this request. Use your best knowledge of typical late-2026 US retail
+prices instead. Set url to "" for every item, and use the retailer you would expect to carry the item
+as reference.`;
+
+async function geminiCall(model, withSearch, query, apiKey) {
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
+        systemInstruction: { parts: [{ text: withSearch ? SYSTEM : SYSTEM + NO_SEARCH_NOTE }] },
         contents: [{ role: "user", parts: [{ text: `Material: ${query}` }] }],
-        tools: [{ google_search: {} }],
+        ...(withSearch ? { tools: [{ google_search: {} }] } : {}),
       }),
     }
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 400 && /API key/i.test(msg)) throw new Error("Your Gemini key was rejected. Check it under Settings.");
-    if (res.status === 403) throw new Error("Your Gemini key was rejected. Check it under Settings.");
-    if (res.status === 429) throw new Error("Gemini's free daily limit was reached. Try again tomorrow or later.");
-    throw new Error(`Gemini error: ${msg}`);
+    const err = new Error(data?.error?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   const parts = data?.candidates?.[0]?.content?.parts || [];
   return parseResults(parts.map((p) => p.text || "").join(""));
+}
+
+let lastGeminiUsedSearch = true;
+async function geminiSearch(query, apiKey) {
+  let lastErr;
+  for (const { model, search } of GEMINI_ATTEMPTS) {
+    try {
+      const rows = await geminiCall(model, search, query, apiKey);
+      lastGeminiUsedSearch = search;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err.message || "");
+      // A bad key will fail on every model; stop right away.
+      if (/API key not valid|API_KEY_INVALID|permission denied/i.test(msg)) {
+        throw new Error("Your Gemini key was rejected. Check it under Settings.");
+      }
+      // Otherwise (model retired, grounding not on free tier, quota for that model) try the next.
+    }
+  }
+  if (lastErr?.status === 429) throw new Error("Gemini's free limit was reached. Try again later or tomorrow.");
+  throw new Error(`Gemini error: ${lastErr?.message || "unknown error"}`);
 }
 
 async function claudeSearch(query, apiKey) {
@@ -326,10 +358,13 @@ async function liveSearch(q) {
   try {
     const rows = p === "gemini" ? await geminiSearch(q, key) : await claudeSearch(q, key);
     if (!rows.length) throw new Error("No matching items found. Try a more specific material name.");
-    cacheSet(q, rows);
+    const searched = p !== "gemini" || lastGeminiUsedSearch;
+    if (searched) cacheSet(q, rows);
     render(rows);
-    statusEl.textContent = `${rows.length} matches from live search.`;
-    noteEl.textContent = "Live results are gathered by AI from retailer sites; click a reference to verify the price.";
+    statusEl.textContent = `${rows.length} matches from live ${searched ? "web search" : "AI estimate"}.`;
+    noteEl.textContent = searched
+      ? "Live results are gathered by AI from retailer sites; click a reference to verify the price."
+      : "Your free Gemini key could not search the web, so these are AI estimates of typical 2026 retail prices, not prices read from the retailer's site. Check them before using.";
   } catch (err) {
     statusEl.textContent = err?.message || String(err);
   } finally {
