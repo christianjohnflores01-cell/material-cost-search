@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Material Cost Search</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Material Cost Search</h1>
+  <p class="sub">Type a construction material to see 5 to 10 close matches with US unit costs.</p>
+</header>
+
+<main>
+  <form id="search-form" autocomplete="off">
+    <input id="q" type="search" placeholder="e.g. 2x4 lumber, drywall 1/2 in, ready-mix concrete" required>
+    <button type="submit">Search</button>
+  </form>
+
+  <details id="settings">
+    <summary>Settings: Claude API key for live search</summary>
+    <p>Live search asks Claude to look up current prices on the web. Paste your Anthropic API key below.
+      It is saved only in this browser (localStorage) and is sent only to api.anthropic.com. It is never stored in this site's code.</p>
+    <div class="row">
+      <input id="api-key" type="password" placeholder="sk-ant-..." autocomplete="off">
+      <button id="save-key" type="button">Save key</button>
+      <button id="clear-key" type="button" class="ghost">Remove key</button>
+    </div>
+    <p id="key-status" class="muted"></p>
+  </details>
+
+  <p id="status" class="muted" aria-live="polite"></p>
+
+  <div class="table-wrap">
+    <table id="results" hidden>
+      <thead>
+        <tr>
+          <th>Construction Category</th>
+          <th>Sub-category</th>
+          <th>Description (Line Item)</th>
+          <th>Variant</th>
+          <th>Description</th>
+          <th>Source</th>
+          <th>Reference</th>
+          <th>Year</th>
+          <th>Unit</th>
+          <th>Unit Cost (USD)</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p id="note" class="muted"></p>
+</main>
+
+<footer class="muted">Prices are estimates gathered from online retailers and publications. Check the reference before buying or bidding.</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
