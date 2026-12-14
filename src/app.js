@@ -1,8 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-const MODEL = "claude-opus-5-5";
-const KEY_STORE = "mcs_anthropic_api_key";
-const CACHE_STORE = "mcs_cache_v1";
+const CLAUDE_MODEL = "claude-opus-5-5";
+const GEMINI_MODEL = "gemini-2.5-flash"; // free tier includes Google Search grounding
+const PROVIDER_STORE = "mcs_provider";
+const KEY_STORE = { gemini: "mcs_gemini_api_key", claude: "mcs_anthropic_api_key" };
+const CACHE_STORE = "mcs_cache_v2";
 const SOURCE = "Online Publication";
 const YEAR = 2026;
 const VARIANTS = ["Low Cost", "Average Cost", "High Cost"];
@@ -16,67 +18,142 @@ const table = $("results");
 const tbody = table.querySelector("tbody");
 const keyInput = $("api-key");
 const keyStatus = $("key-status");
+const keyHelp = $("key-help");
+const providerSel = $("provider");
+const liveBtn = $("live-btn");
 
-// ---------- API key settings (browser only) ----------
-function getKey() {
-  return localStorage.getItem(KEY_STORE) || "";
+// ---------- Settings (browser only) ----------
+function provider() {
+  return localStorage.getItem(PROVIDER_STORE) || "gemini";
+}
+function getKey(p = provider()) {
+  return localStorage.getItem(KEY_STORE[p]) || "";
 }
 function showKeyStatus() {
-  const k = getKey();
+  const p = provider();
+  providerSel.value = p;
+  const k = getKey(p);
+  const name = p === "gemini" ? "Gemini" : "Claude";
   keyStatus.textContent = k
-    ? `Key saved in this browser (ends in ...${k.slice(-4)}).`
-    : "No key saved yet. Live search needs one.";
-  if (!k) $("settings").open = true;
+    ? `${name} key saved in this browser (ends in ...${k.slice(-4)}).`
+    : `No ${name} key saved. The price list still works without one.`;
+  keyInput.placeholder = p === "gemini" ? "Paste your Gemini API key (starts with AIza...)" : "Paste your Anthropic API key (sk-ant-...)";
+  keyHelp.innerHTML =
+    p === "gemini"
+      ? 'Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. The free tier allows a few hundred live searches a day.'
+      : 'Get a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Each live search costs a few cents.';
 }
+providerSel.addEventListener("change", () => {
+  localStorage.setItem(PROVIDER_STORE, providerSel.value);
+  showKeyStatus();
+});
 $("save-key").addEventListener("click", () => {
   const v = keyInput.value.trim();
   if (!v) return;
-  localStorage.setItem(KEY_STORE, v);
+  localStorage.setItem(KEY_STORE[provider()], v);
   keyInput.value = "";
   showKeyStatus();
 });
 $("clear-key").addEventListener("click", () => {
-  localStorage.removeItem(KEY_STORE);
+  localStorage.removeItem(KEY_STORE[provider()]);
   showKeyStatus();
 });
 showKeyStatus();
 
-// ---------- Optional local catalog (data/catalog.json) ----------
+// ---------- Built-in price list (data/catalog.json) ----------
 let catalog = [];
-fetch("data/catalog.json")
+const catalogReady = fetch("data/catalog.json")
   .then((r) => (r.ok ? r.json() : []))
   .then((d) => (catalog = Array.isArray(d) ? d : []))
   .catch(() => {});
 
+const SYNONYMS = {
+  sheetrock: "drywall", gypsum: "drywall", wallboard: "drywall",
+  romex: "nm-b wire", wire: "wire", cable: "wire",
+  lumber: "lumber stud", stud: "stud", studs: "stud", "2x4": "2x4", "2x6": "2x6",
+  ply: "plywood", osb: "osb", sheathing: "sheathing",
+  cement: "concrete cement mortar", concrete: "concrete", quikrete: "concrete",
+  shingle: "shingles", roof: "roofing roof", roofing: "roofing",
+  lvp: "vinyl plank", vinyl: "vinyl", laminate: "laminate", hardwood: "hardwood",
+  tile: "tile", thinset: "thinset", grout: "thinset",
+  pipe: "pipe", pvc: "pvc", pex: "pex", copper: "copper", conduit: "conduit emt",
+  outlet: "outlets outlet receptacle", receptacle: "outlets outlet receptacle",
+  breaker: "breaker", gfci: "gfci", insulation: "insulation", batt: "batt",
+  foam: "foam", paint: "paint", primer: "paint", door: "door", window: "window",
+  toilet: "toilet", faucet: "faucet", heater: "heater", nails: "nails", nail: "nails",
+  screws: "screws", screw: "screws", adhesive: "adhesive", caulk: "caulk",
+  gravel: "gravel", rock: "gravel", stone: "gravel", mulch: "mulch", paver: "pavers",
+  pavers: "pavers", deck: "deck decking", decking: "decking", fence: "fence picket",
+  rebar: "rebar", mortar: "mortar", baseboard: "baseboard", trim: "baseboard moulding",
+  siding: "siding", underlayment: "underlayment", wrap: "wrap", tyvek: "wrap",
+};
+
 function tokens(s) {
-  return String(s || "").toLowerCase().match(/[a-z0-9./"]+/g) || [];
+  return String(s || "").toLowerCase().replace(/[()]/g, " ").match(/[a-z0-9./"-]+/g) || [];
 }
-function searchCatalog(q) {
-  const qt = tokens(q);
-  if (!qt.length || !catalog.length) return [];
-  return catalog
-    .map((row) => {
-      const hay = tokens([row.category, row.subcategory, row.lineItem, row.description].join(" "));
-      const score = qt.filter((t) => hay.some((h) => h.startsWith(t))).length / qt.length;
-      return { row, score };
-    })
-    .filter((x) => x.score >= 0.6)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10)
-    .map((x) => x.row);
+function expand(q) {
+  const out = new Set();
+  for (const t of tokens(q)) {
+    out.add(t);
+    const singular = t.endsWith("s") ? t.slice(0, -1) : t;
+    out.add(singular);
+    if (SYNONYMS[t]) tokens(SYNONYMS[t]).forEach((x) => out.add(x));
+    if (SYNONYMS[singular]) tokens(SYNONYMS[singular]).forEach((x) => out.add(x));
+  }
+  return [...out].filter((t) => t.length > 1 || /\d/.test(t));
 }
 
-// ---------- Live AI search ----------
+function searchCatalog(q) {
+  const qt = tokens(q);
+  const ex = expand(q);
+  if (!qt.length || !catalog.length) return [];
+  const scored = catalog.map((row) => {
+    const grp = tokens(row.group);
+    const head = tokens(`${row.group} ${row.lineItem}`);
+    const body = tokens(`${row.subcategory} ${row.category} ${row.description}`);
+    let score = 0;
+    for (const t of ex) {
+      if (grp.some((h) => h === t || h === t + "s")) score += 2;
+      if (head.some((h) => h === t)) score += 3;
+      else if (head.some((h) => h.startsWith(t) || t.startsWith(h))) score += 2;
+      else if (body.includes(t)) score += 1;
+    }
+    // reward matching every original word somewhere
+    const hit = (t) => head.some((h) => h.startsWith(t)) || body.includes(t);
+    const covered = qt.filter((t) => hit(t) || (SYNONYMS[t] && tokens(SYNONYMS[t]).some(hit))).length;
+    score += covered === qt.length ? 3 : 0;
+    return { row, score };
+  });
+  const max = Math.max(...scored.map((s) => s.score));
+  if (max < 4) return [];
+  const top = scored
+    .filter((s) => s.score >= Math.max(4, max * 0.6))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map((s) => s.row);
+  // Fewer than 5? Top up with related items from the same sub-category.
+  if (top.length < 5) {
+    const sub = top[0].subcategory;
+    for (const row of catalog) {
+      if (top.length >= 10) break;
+      if (row.subcategory === sub && !top.includes(row)) top.push(row);
+    }
+  }
+  return top;
+}
+
+// ---------- Live search ----------
 const SYSTEM = `You are a construction cost researcher for a US material price search tool.
-Given a material the user types, use web search to find current US retail or supplier prices,
+Given a material the user types, search the web for current US retail or supplier prices,
 then return between 5 and 10 different items that closely match the request. Include a spread of
 cheaper and more expensive options (different grades, sizes, brands or retailers).
 
 Rules:
 - Prices in US dollars, per unit as sold. Units must be English/US customary only
   (e.g. EA, LF, SF, SY, CY, CF, LB, TON, GAL, BAG, BOX, BDL, SHT, ROLL). Never metric.
-- Reference is the website or publication name the price came from (e.g. Home Depot, Lowe's,
-  Menards, Amazon, Grainger, Ferguson, RSMeans). Use only prices you actually found in search results.
+- reference is the website or publication name the price came from (e.g. Home Depot, Lowe's,
+  Menards, Amazon, Grainger, Ferguson). Use only prices you actually found in search results.
+- url is the page the price came from, or "" if you do not have the exact page.
 - variant is exactly one of "Low Cost", "Average Cost", "High Cost", relative to the other items you return.
 - category is a broad construction category (e.g. Concrete, Masonry, Metals, Wood & Plastics,
   Thermal & Moisture Protection, Doors & Windows, Finishes, Plumbing, Electrical, HVAC, Sitework).
@@ -86,53 +163,76 @@ Rules:
 After researching, reply with ONLY this, no other text:
 <results>[{"category":"","subcategory":"","lineItem":"","variant":"","description":"","reference":"","unit":"","unitCost":0,"url":""}]</results>`;
 
-async function aiSearch(query) {
-  const apiKey = getKey();
-  if (!apiKey) throw new Error("Add your Claude API key under Settings to use live search.");
-
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-  const messages = [{ role: "user", content: `Material: ${query}` }];
-  let response;
-
-  // Web search can pause a long turn; continue it a few times if needed.
-  for (let i = 0; i < 4; i++) {
-    response = await client.beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      system: SYSTEM,
-      output_config: { effort: "medium" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      tools: [
-        {
-          type: "web_search_20260318",
-          name: "web_search",
-          max_uses: 6,
-          user_location: { type: "approximate", country: "US" },
-        },
-      ],
-      messages,
-    });
-    if (response.stop_reason !== "pause_turn") break;
-    messages.push({ role: "assistant", content: response.content });
-  }
-
-  if (response.stop_reason === "refusal") {
-    throw new Error("Claude declined this search. Try rewording the material.");
-  }
-  const text = response.content
-    .filter((b) => b.type === "text")
-    .map((b) => b.text)
-    .join("");
+function parseResults(text) {
   const m = text.match(/<results>([\s\S]*?)<\/results>/) || text.match(/(\[[\s\S]*\])/);
   if (!m) throw new Error("Live search returned no usable results. Please try again.");
-  let items;
   try {
-    items = JSON.parse(m[1]);
+    return normalize(JSON.parse(m[1]));
   } catch {
     throw new Error("Live search returned results in an unexpected format. Please try again.");
   }
-  return normalize(items);
+}
+
+async function geminiSearch(query, apiKey) {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: "user", parts: [{ text: `Material: ${query}` }] }],
+        tools: [{ google_search: {} }],
+      }),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status === 400 && /API key/i.test(msg)) throw new Error("Your Gemini key was rejected. Check it under Settings.");
+    if (res.status === 403) throw new Error("Your Gemini key was rejected. Check it under Settings.");
+    if (res.status === 429) throw new Error("Gemini's free daily limit was reached. Try again tomorrow or later.");
+    throw new Error(`Gemini error: ${msg}`);
+  }
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parseResults(parts.map((p) => p.text || "").join(""));
+}
+
+async function claudeSearch(query, apiKey) {
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  const messages = [{ role: "user", content: `Material: ${query}` }];
+  let response;
+  try {
+    // Web search can pause a long turn; continue it a few times if needed.
+    for (let i = 0; i < 4; i++) {
+      response = await client.beta.messages.create({
+        model: CLAUDE_MODEL,
+        max_tokens: 16000,
+        system: SYSTEM,
+        output_config: { effort: "medium" },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        tools: [
+          {
+            type: "web_search_20260318",
+            name: "web_search",
+            max_uses: 6,
+            user_location: { type: "approximate", country: "US" },
+          },
+        ],
+        messages,
+      });
+      if (response.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: response.content });
+    }
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) throw new Error("Your Claude key was rejected. Check it under Settings.");
+    if (err instanceof Anthropic.RateLimitError) throw new Error("Rate limit reached. Wait a moment and try again.");
+    if (err instanceof Anthropic.APIConnectionError) throw new Error("Could not reach the Claude API. Check your connection.");
+    throw err;
+  }
+  if (response.stop_reason === "refusal") throw new Error("Claude declined this search. Try rewording the material.");
+  return parseResults(response.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
 }
 
 function normalize(items) {
@@ -176,19 +276,17 @@ function td(text, cls) {
   if (cls) el.className = cls;
   return el;
 }
+function sortRows(rows) {
+  return [...rows].sort(
+    (a, b) => VARIANTS.indexOf(a.variant) - VARIANTS.indexOf(b.variant) || a.unitCost - b.unitCost
+  );
+}
 function render(rows) {
   tbody.replaceChildren();
-  for (const r of rows) {
+  for (const r of sortRows(rows)) {
     const tr = document.createElement("tr");
     const vcls = r.variant === "Low Cost" ? "v-low" : r.variant === "High Cost" ? "v-high" : "v-avg";
-    tr.append(
-      td(r.category),
-      td(r.subcategory),
-      td(r.lineItem),
-      td(r.variant, vcls),
-      td(r.description),
-      td(SOURCE)
-    );
+    tr.append(td(r.category), td(r.subcategory), td(r.lineItem), td(r.variant, vcls), td(r.description), td(SOURCE));
     const ref = document.createElement("td");
     if (r.url) {
       const a = document.createElement("a");
@@ -205,45 +303,60 @@ function render(rows) {
 }
 
 // ---------- Search flow ----------
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = qInput.value.trim();
-  if (!q) return;
-  const btn = form.querySelector("button");
-  noteEl.textContent = "";
-
-  const local = searchCatalog(q);
-  if (local.length >= 5) {
-    render(local);
-    statusEl.textContent = `${local.length} matches from the saved catalog.`;
+async function liveSearch(q) {
+  const p = provider();
+  const key = getKey(p);
+  if (!key) {
+    $("settings").open = true;
+    statusEl.textContent = "Not in the built-in price list. Add a free Gemini key under Settings to search the web live.";
     return;
   }
-
   const cached = cacheGet(q);
   if (cached) {
     render(cached);
     statusEl.textContent = `${cached.length} matches (saved from an earlier live search).`;
+    noteEl.textContent = "Live results are gathered by AI from retailer sites; click a reference to verify the price.";
     return;
   }
-
+  const btn = form.querySelector("button");
   btn.disabled = true;
+  liveBtn.hidden = true;
   render([]);
-  statusEl.textContent = "Searching the web for current prices. This can take up to a minute...";
+  statusEl.textContent = `Searching the web with ${p === "gemini" ? "Gemini" : "Claude"}. This can take up to a minute...`;
   try {
-    const rows = await aiSearch(q);
+    const rows = p === "gemini" ? await geminiSearch(q, key) : await claudeSearch(q, key);
     if (!rows.length) throw new Error("No matching items found. Try a more specific material name.");
-    rows.sort((a, b) => VARIANTS.indexOf(a.variant) - VARIANTS.indexOf(b.variant) || a.unitCost - b.unitCost);
     cacheSet(q, rows);
     render(rows);
     statusEl.textContent = `${rows.length} matches from live search.`;
     noteEl.textContent = "Live results are gathered by AI from retailer sites; click a reference to verify the price.";
   } catch (err) {
-    let msg = err?.message || String(err);
-    if (err instanceof Anthropic.AuthenticationError) msg = "Your API key was rejected. Check it under Settings.";
-    else if (err instanceof Anthropic.RateLimitError) msg = "Rate limit reached. Wait a moment and try again.";
-    else if (err instanceof Anthropic.APIConnectionError) msg = "Could not reach the Claude API. Check your connection.";
-    statusEl.textContent = msg;
+    statusEl.textContent = err?.message || String(err);
   } finally {
     btn.disabled = false;
   }
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = qInput.value.trim();
+  if (!q) return;
+  noteEl.textContent = "";
+  liveBtn.hidden = true;
+  await catalogReady;
+
+  const local = searchCatalog(q);
+  if (local.length >= 5) {
+    render(local);
+    statusEl.textContent = `${local.length} matches from the built-in price list (Home Depot prices, late 2026).`;
+    noteEl.textContent = "Click a reference to see current prices on the retailer's site.";
+    liveBtn.hidden = false;
+    return;
+  }
+  await liveSearch(q);
+});
+
+liveBtn.addEventListener("click", () => {
+  const q = qInput.value.trim();
+  if (q) liveSearch(q);
 });

@@ -14,20 +14,29 @@
 
 <main>
   <form id="search-form" autocomplete="off">
-    <input id="q" type="search" placeholder="e.g. 2x4 lumber, drywall 1/2 in, ready-mix concrete" required>
+    <input id="q" type="search" placeholder="e.g. 2x4 stud, drywall, PVC pipe, shingles, vinyl plank" required>
     <button type="submit">Search</button>
   </form>
 
   <details id="settings">
-    <summary>Settings: Claude API key for live search</summary>
-    <p>Live search asks Claude to look up current prices on the web. Paste your Anthropic API key below.
-      It is saved only in this browser (localStorage) and is sent only to api.anthropic.com. It is never stored in this site's code.</p>
+    <summary>Settings: live search for items not in the price list</summary>
+    <p>The built-in price list covers about 300 common materials and is free and instant.
+      For anything else, the site can search the web live using an AI key you add here.
+      Keys are saved only in this browser (localStorage) and never stored in this site's code.</p>
     <div class="row">
-      <input id="api-key" type="password" placeholder="sk-ant-..." autocomplete="off">
+      <label for="provider">Live search uses</label>
+      <select id="provider">
+        <option value="gemini">Google Gemini (free key)</option>
+        <option value="claude">Claude (paid key)</option>
+      </select>
+    </div>
+    <div class="row">
+      <input id="api-key" type="password" placeholder="Paste your API key" autocomplete="off">
       <button id="save-key" type="button">Save key</button>
       <button id="clear-key" type="button" class="ghost">Remove key</button>
     </div>
     <p id="key-status" class="muted"></p>
+    <p class="muted" id="key-help"></p>
   </details>
 
   <p id="status" class="muted" aria-live="polite"></p>
@@ -52,6 +61,7 @@
     </table>
   </div>
   <p id="note" class="muted"></p>
+  <p class="muted"><button id="live-btn" type="button" class="ghost" hidden>Search the web live instead</button></p>
 </main>
 
 <footer class="muted">Prices are estimates gathered from online retailers and publications. Check the reference before buying or bidding.</footer>

@@ -5,16 +5,22 @@ Construction Category, Sub-category, Description (Line Item), Variant (Low / Ave
 Description, Source ("Online Publication"), Reference (site name), Year (2026), Unit (English units)
 and Unit Cost (USD).
 
-Results come from a live search: the page asks Claude (`claude-opus-5-5`) to search the web for
-current US prices and return them in that format. Results are cached in your browser for 7 days.
+Searches check a built-in price list first: about 300 common materials (lumber, sheathing,
+concrete, drywall, insulation, roofing, flooring, paint, plumbing, electrical, doors, windows,
+fasteners, landscaping) with prices collected from Home Depot's website in late 2026. Variants are
+assigned by price within each material: the cheapest third is Low Cost, the middle Average Cost and
+the most expensive third High Cost. These searches are free and instant.
 
-## Using it
+For materials not in the list, the page can search the web live with AI, using a key you add in
+**Settings**:
 
-1. Open the site and expand **Settings**.
-2. Paste your Anthropic API key (from https://console.anthropic.com/settings/keys) and click **Save key**.
-   The key is stored only in your browser's localStorage and is sent only to `api.anthropic.com`.
-   It is never part of this repository. Each search costs a few cents of API usage.
-3. Type a material and press **Search**.
+- **Google Gemini (free):** get a key at https://aistudio.google.com/apikey. The free tier includes
+  a few hundred searches a day with Google Search.
+- **Claude (paid):** an Anthropic API key from https://console.anthropic.com/settings/keys.
+  Uses `claude-opus-5-5` with web search; each search costs a few cents.
+
+Keys are stored only in your browser's localStorage and are sent only to Google or Anthropic.
+They are never part of this repository. Live results are cached in your browser for 7 days.
 
 ## Editing
 
@@ -26,7 +32,6 @@ npm install
 npm run build
 ```
 
-`data/catalog.json` is an optional list of your own items in the same shape as the results
-(`category, subcategory, lineItem, variant, description, reference, unit, unitCost, url`).
-When it has 5 or more matches for a search, those are shown instead of a live search.
-Only add data you have the right to publish.
+`data/catalog.json` holds the built-in price list. Each entry has `group, category, subcategory,
+lineItem, variant, description, reference, unit, unitCost, url`. Retail prices change, so refresh it
+from time to time. Only add data you have the right to publish.
