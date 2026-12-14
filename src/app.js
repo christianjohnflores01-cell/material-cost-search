@@ -319,16 +319,17 @@ function render(rows) {
     const tr = document.createElement("tr");
     const vcls = r.variant === "Low Cost" ? "v-low" : r.variant === "High Cost" ? "v-high" : "v-avg";
     tr.append(td(r.category), td(r.subcategory), td(r.lineItem), td(r.variant, vcls), td(r.description), td(SOURCE));
-    const ref = document.createElement("td");
+    const urlCell = document.createElement("td");
+    urlCell.className = "url";
     if (r.url) {
       const a = document.createElement("a");
       a.href = r.url;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-      a.textContent = r.reference || "Link";
-      ref.append(a);
-    } else ref.textContent = r.reference;
-    tr.append(ref, td(String(YEAR)), td(r.unit), td(usd.format(r.unitCost), "num"));
+      a.textContent = r.url;
+      urlCell.append(a);
+    } else urlCell.textContent = "Not available";
+    tr.append(td(r.reference), td(String(YEAR)), urlCell, td(r.unit), td(usd.format(r.unitCost), "num"));
     tbody.append(tr);
   }
   table.hidden = rows.length === 0;
